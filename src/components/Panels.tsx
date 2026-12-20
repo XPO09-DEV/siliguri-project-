@@ -169,6 +169,7 @@ export function DirectionsPanel(p: DirectionsProps) {
           </button>
         ))}
       </div>
+      <p className="muted small">Route coordinates are shared with map providers. Walking and cycling may use Valhalla as a fallback.</p>
 
       {p.locating && <p className="status"><span className="spinner" /> {p.locationMessage || 'Finding your location…'}</p>}
       {p.loading && !p.locating && <p className="status"><span className="spinner" /> Finding the best route…</p>}

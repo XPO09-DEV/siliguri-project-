@@ -24,7 +24,19 @@ before(async () => {
       res.writeHead(503).end('{}');
     } else if (url.pathname === '/overpass-fallback') {
       res.end(JSON.stringify({ elements: [{ type: 'node', id: 1, lat: 26.73, lon: 88.39, tags: { name: 'Test Café', amenity: 'cafe' } }] }));
-    } else if (['/drive/', '/walk/', '/bike/'].some((prefix) => url.pathname.startsWith(prefix))) {
+    } else if (url.pathname === '/valhalla') {
+      const query = JSON.parse(url.searchParams.get('json'));
+      assert.ok(['pedestrian', 'bicycle'].includes(query.costing));
+      res.end(JSON.stringify({ code: 'Ok', routes: [{
+        distance: 900, duration: 100,
+        geometry: { type: 'LineString', coordinates: [[88.39, 26.73], [88.4, 26.74]] },
+        legs: [{ steps: [{ distance: 900, duration: 100, name: 'Test Path', maneuver: { type: 'depart', location: [88.39, 26.73] } }] }],
+      }] }));
+    } else if (['/walk/', '/bike/'].some((prefix) => url.pathname.startsWith(prefix))) {
+      res.writeHead(400).end(JSON.stringify({ code: 'NoRoute' }));
+    } else if (url.pathname.startsWith('/drive/88.39,25;')) {
+      res.writeHead(400).end(JSON.stringify({ code: 'NoRoute' }));
+    } else if (url.pathname.startsWith('/drive/')) {
       res.end(JSON.stringify({ code: 'Ok', routes: [{
         distance: 1000, duration: 120,
         geometry: { type: 'LineString', coordinates: [[88.39, 26.73], [88.4, 26.74]] },
@@ -41,6 +53,7 @@ before(async () => {
   process.env.DRIVE_ROUTER_URL = `${upstream}/drive`;
   process.env.FOOT_ROUTER_URL = `${upstream}/walk`;
   process.env.BIKE_ROUTER_URL = `${upstream}/bike`;
+  process.env.VALHALLA_ROUTE_URL = `${upstream}/valhalla`;
   const { default: app } = await import('../server/app.js');
   server = http.createServer(app);
   base = await listen(server);
@@ -84,8 +97,13 @@ test('routes use the selected travel mode and reject missing coordinates', async
     assert.equal(response.status, 200);
     const { routes } = await response.json();
     assert.equal(routes[0].mode, mode);
-    assert.equal(routes[0].steps[0].name, 'Test Road');
+    assert.equal(routes[0].source, mode === 'drive' ? 'OSRM' : 'Valhalla');
+    assert.equal(routes[0].steps[0].name, mode === 'drive' ? 'Test Road' : 'Test Path');
     assert.ok(calls.some((url) => url.pathname.startsWith(`/${mode}/`)));
   }
+  const fallbacks = calls.filter((url) => url.pathname === '/valhalla')
+    .map((url) => JSON.parse(url.searchParams.get('json')).costing);
+  assert.deepEqual(fallbacks, ['pedestrian', 'bicycle']);
+  assert.equal((await fetch(`${base}/api/route?fromLat=25&fromLon=88.39&toLat=26.74&toLon=88.4&mode=drive`)).status, 404);
   assert.equal((await fetch(`${base}/api/route?fromLat=&fromLon=88&toLat=26&toLon=89`)).status, 400);
 });

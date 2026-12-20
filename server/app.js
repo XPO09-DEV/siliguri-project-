@@ -10,6 +10,8 @@ const OVERPASS_FALLBACK_URL = process.env.OVERPASS_FALLBACK_URL || 'https://over
 const DRIVE_ROUTER = process.env.DRIVE_ROUTER_URL || 'https://router.project-osrm.org/route/v1/driving';
 const BIKE_ROUTER = process.env.BIKE_ROUTER_URL || 'https://routing.openstreetmap.de/routed-bike/route/v1/driving';
 const FOOT_ROUTER = process.env.FOOT_ROUTER_URL || 'https://routing.openstreetmap.de/routed-foot/route/v1/driving';
+const VALHALLA_ROUTE_URL = process.env.VALHALLA_ROUTE_URL || 'https://valhalla1.openstreetmap.de/route';
+const MAP_CLIENT_ID = process.env.MAP_CLIENT_ID || 'siliguri-project.vercel.app';
 const APP_USER_AGENT = process.env.MAP_USER_AGENT || 'SiliguriMaps/1.0 (self-hosted)';
 const cache = new Map();
 let lastGeocodeAt = 0;
@@ -32,7 +34,12 @@ async function fetchJson(url, options = {}, timeout = 18000) {
     const why = error.cause?.code || error.cause?.message || error.name;
     throw new Error(`could not reach ${new URL(url).host} (${why})`);
   }
-  if (!response.ok) throw new Error(`Map provider returned ${response.status}`);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const error = new Error(`Map provider returned ${response.status}`);
+    error.providerCode = body?.code ?? body?.error_code;
+    throw error;
+  }
   return response.json();
 }
 
@@ -151,14 +158,36 @@ app.get('/api/route', async (req, res) => {
     lastRouteAt = Date.now();
     const base = mode === 'drive' ? DRIVE_ROUTER : mode === 'bike' ? BIKE_ROUTER : FOOT_ROUTER;
     const url = `${base}/${fromLon},${fromLat};${toLon},${toLat}?overview=full&geometries=geojson&steps=true&alternatives=${mode === 'drive' ? 'true' : 'false'}`;
-    const data = await fetchJson(url, { headers: { 'User-Agent': APP_USER_AGENT, Accept: 'application/json' } });
+    let data;
+    let source = 'OSRM';
+    try {
+      data = await fetchJson(url, { headers: { 'User-Agent': APP_USER_AGENT, Accept: 'application/json' } }, 9000);
+      if (data.code !== 'Ok' || !data.routes?.length) throw Object.assign(new Error('No route was found.'), { providerCode: data.code || 'NoRoute' });
+    } catch (error) {
+      if (mode === 'drive') {
+        if (['NoRoute', 'NoSegment'].includes(error.providerCode)) {
+          return res.status(404).json({ error: 'No route was found for this mode. Try another starting point.' });
+        }
+        throw error;
+      }
+      // Some OSRM walking and cycling graphs have disconnected areas. Valhalla
+      // provides an independent pedestrian or bicycle route for those cases.
+      const fallback = new URL(VALHALLA_ROUTE_URL);
+      fallback.searchParams.set('json', JSON.stringify({
+        locations: [{ lat: fromLat, lon: fromLon }, { lat: toLat, lon: toLon }],
+        costing: mode === 'walk' ? 'pedestrian' : 'bicycle',
+        format: 'osrm', shape_format: 'geojson', language: 'en-US',
+      }));
+      data = await fetchJson(fallback, { headers: { 'User-Agent': APP_USER_AGENT, 'X-Client-Id': MAP_CLIENT_ID, Accept: 'application/json' } }, 12000);
+      source = 'Valhalla';
+    }
     if (data.code !== 'Ok' || !data.routes?.length) return res.status(404).json({ error: 'No route was found for this mode. Try another travel mode.' });
     const routes = data.routes.slice(0, 3).map((route) => ({
       distanceMeters: route.distance,
       durationSeconds: route.duration,
       geometry: route.geometry,
       mode,
-      source: 'OSRM',
+      source,
       steps: (route.legs || []).flatMap((leg) => leg.steps || []).map((st) => ({
         type: st.maneuver?.type || 'turn',
         modifier: st.maneuver?.modifier,
@@ -173,6 +202,9 @@ app.get('/api/route', async (req, res) => {
     saveCache(cacheKey, result);
     res.json(result);
   } catch (error) {
+    if (['NoRoute', 'NoSegment', 441, 442].includes(error.providerCode)) {
+      return res.status(404).json({ error: 'No route was found for this mode. Try another starting point.' });
+    }
     res.status(502).json({ error: `Route service unavailable: ${error.message}` });
   }
 });

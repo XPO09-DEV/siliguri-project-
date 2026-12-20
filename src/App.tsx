@@ -252,7 +252,7 @@ export default function App() {
         </button>
       </div>
 
-      {(live.status === 'denied' || live.status === 'unsupported' || (live.message && live.status !== 'live' && live.isTracking)) && view !== 'navigating' && (
+      {!originPlace && (live.status === 'denied' || live.status === 'unsupported' || (live.message && live.status !== 'live' && live.isTracking)) && view !== 'navigating' && (
         <div className="toast" role="status">{live.message}</div>
       )}
       {live.stale && view !== 'navigating' && <div className="toast" role="status">GPS signal lost. Waiting for a fix…</div>}
@@ -291,6 +291,7 @@ export default function App() {
                 onLive={() => { setOriginPlace(null); if (!live.isTracking) live.start(); setView('directions'); }}
                 onPick={(p) => {
                   if (p.id.startsWith('web-')) setExtra((old) => [p, ...old.filter((x) => x.id !== p.id)]);
+                  if (!hasFix && live.isTracking) live.stop();
                   setOriginPlace(p); setView('directions');
                 }} />
             )}
