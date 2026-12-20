@@ -1,0 +1,29 @@
+{
+  "name": "siliguri-pocket-plans",
+  "private": true,
+  "version": "0.6.2",
+  "type": "module",
+  "scripts": {
+    "dev": "cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs concurrently -k -n web,api \"vite --host 0.0.0.0\" \"node server/index.js\"",
+    "dev:frontend": "cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs vite --host 0.0.0.0",
+    "dev:api": "node server/index.js",
+    "build": "cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs vite build",
+    "preview": "cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "concurrently": "^9.1.2",
+    "express": "^5.1.0",
+    "leaflet": "^1.9.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^5.4.11",
+    "cross-env": "^7.0.3"
+  },
+  "overrides": {
+    "rollup": "npm:@rollup/wasm-node@^4.24.0",
+    "esbuild": "npm:esbuild-wasm@0.21.5"
+  }
+}
