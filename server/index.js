@@ -182,13 +182,17 @@ function haversine(lat1, lon1, lat2, lon2) {
   return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-// Express 5 passes startup errors (for example a busy port) to this callback.
-app.listen(PORT, (error) => {
-  if (error) {
-    console.error(error.code === 'EADDRINUSE'
-      ? `Port ${PORT} is already in use. Close the other program (PowerShell: netstat -ano | findstr :${PORT}, then taskkill /PID <pid> /F) or set PORT in .env.`
-      : `API failed to start: ${error.message}`);
-    process.exit(1);
-  }
-  console.log(`Siliguri Maps API listening on http://localhost:${PORT}`);
-});
+export default app;
+
+// Run a normal server locally, but let Vercel import the Express app as a function.
+if (!process.env.VERCEL) {
+  app.listen(PORT, (error) => {
+    if (error) {
+      console.error(error.code === 'EADDRINUSE'
+        ? `Port ${PORT} is already in use. Close the other program (PowerShell: netstat -ano | findstr :${PORT}, then taskkill /PID <pid> /F) or set PORT in .env.`
+        : `API failed to start: ${error.message}`);
+      process.exit(1);
+    }
+    console.log(`Siliguri Maps API listening on http://localhost:${PORT}`);
+  });
+}
