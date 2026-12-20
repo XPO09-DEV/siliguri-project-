@@ -4,7 +4,9 @@ const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 
 async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, { headers: { Accept: 'application/json' }, signal });
-  const payload = await response.json().catch(() => ({}));
+  const payload = await response.json().catch(() => {
+    throw new Error(`The map API returned an unexpected response (${response.status}).`);
+  });
   if (!response.ok) throw new Error((payload as { error?: string }).error || `Request failed (${response.status})`);
   return payload as T;
 }
@@ -17,8 +19,19 @@ export const fetchNearby = (center: LatLon, radius = 4000) =>
     `/places/nearby?lat=${center.lat}&lon=${center.lon}&radius=${radius}`,
   );
 
-export const searchOnline = (q: string) =>
-  request<{ results: Array<LatLon & { label: string }> }>(`/search?q=${encodeURIComponent(q)}`);
+export const searchOnline = (q: string, signal?: AbortSignal) =>
+  request<{ results: Array<LatLon & { label: string }> }>(`/search?q=${encodeURIComponent(q)}`, signal);
+
+export function searchResultToPlace(result: LatLon & { label: string }): Place {
+  const parts = result.label.split(',').map((part) => part.trim());
+  return {
+    id: `web-${result.lat.toFixed(5)}-${result.lon.toFixed(5)}`,
+    name: parts[0] || result.label, category: 'sight', categoryLabel: 'Place',
+    locality: parts.slice(1, 3).join(', ') || 'Siliguri',
+    lat: result.lat, lon: result.lon, price: 0, blurb: result.label,
+    approximate: false, source: 'openstreetmap',
+  };
+}
 
 const KIND_TO_CATEGORY: Record<string, CategoryId> = {
   restaurant: 'restaurant', fast_food: 'street', food_court: 'restaurant', cafe: 'cafe', ice_cream: 'cafe',

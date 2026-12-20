@@ -10,7 +10,7 @@ export function maneuverIcon(step: RouteStep): ManeuverIcon {
   const { type, modifier } = step;
   if (type === 'depart') return 'depart';
   if (type === 'arrive') return 'arrive';
-  if (type === 'roundabout' || type === 'rotary' || type === 'roundabout turn') return 'roundabout';
+  if (type === 'roundabout' || type === 'rotary' || type === 'roundabout turn' || type === 'exit roundabout' || type === 'exit rotary') return 'roundabout';
   if (type === 'merge') return 'merge';
   if (type === 'fork') return modifier?.includes('left') ? 'fork-left' : 'fork-right';
   switch (modifier) {
@@ -34,7 +34,14 @@ export function instructionFor(step: RouteStep, mode: TravelMode, destinationNam
     case 'depart': return `${verb} ${step.modifier ? `${dir(step.modifier)} ` : ''}${step.name ? `on ${step.name}` : ''}`.replace(/\s+/g, ' ').trim();
     case 'arrive': return destinationName ? `Arrive at ${destinationName}` : 'You have arrived';
     case 'roundabout':
-    case 'rotary': return `At the roundabout, take exit ${step.exit ?? ''}${road}`.replace(/\s+/g, ' ').trim();
+    case 'rotary':
+    case 'roundabout turn': return step.exit ? `At the roundabout, take exit ${step.exit}${road}` : `Enter the roundabout${road}`;
+    case 'exit roundabout':
+    case 'exit rotary': return `Exit the roundabout${road}`;
+    case 'on ramp': return `Take the ramp${step.modifier ? ` to the ${dir(step.modifier)}` : ''}${road}`;
+    case 'off ramp': return `Take the exit${step.modifier ? ` to the ${dir(step.modifier)}` : ''}${road}`;
+    case 'use lane': return `Continue in your lane${on}`;
+    case 'notification': return `Continue${on || ' straight'}`;
     case 'merge': return `Merge ${dir(step.modifier) || 'ahead'}${road}`;
     case 'fork': return `Keep ${step.modifier?.includes('left') ? 'left' : 'right'} at the fork${road}`;
     case 'end of road': return `At the end of the road, turn ${dir(step.modifier)}${road}`;
@@ -43,6 +50,6 @@ export function instructionFor(step: RouteStep, mode: TravelMode, destinationNam
     default:
       if (step.modifier === 'uturn') return 'Make a U-turn';
       if (step.modifier === 'straight') return `Continue straight${on}`;
-      return `Turn ${dir(step.modifier)}${road}`.replace(/\s+/g, ' ').trim();
+      return step.modifier ? `Turn ${dir(step.modifier)}${road}` : `Continue${on || ' straight'}`;
   }
 }

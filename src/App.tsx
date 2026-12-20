@@ -5,7 +5,7 @@ import { Icon } from './components/Icons';
 import data from './data/places.json';
 import useLiveLocation from './hooks/useLiveLocation';
 import useMedia from './hooks/useMedia';
-import { fetchNearby, fetchRoutes, osmToPlace, searchOnline } from './lib/api';
+import { fetchNearby, fetchRoutes, osmToPlace, searchOnline, searchResultToPlace } from './lib/api';
 import { CATEGORIES } from './lib/categories';
 import { haversine } from './lib/geo';
 import { useNavState } from './lib/navigation';
@@ -15,6 +15,7 @@ const CURATED: Place[] = (data.places as Omit<Place, 'source'>[]).map((p) => ({ 
 const FEATURED = ['surya-sen-park', 'city-centre-siliguri', 'salugara-buddha-monastery', 'bengal-safari-park', 'iskcon-siliguri', 'bidhan-market', 'rabindra-bhawan-siliguri', 'mahananda-wildlife-sanctuary', 'cosmos-mall', 'momo-stalls-hakim-para'];
 type View = 'explore' | 'place' | 'directions' | 'picker' | 'navigating';
 type Snap = 'peek' | 'half' | 'full';
+const NO_ROUTES: RouteResult[] = [];
 
 export default function App() {
   const live = useLiveLocation();
@@ -33,6 +34,7 @@ export default function App() {
   const [extra, setExtra] = useState<Place[]>([]);       // live OSM + online search results
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
+  const [onlineQuery, setOnlineQuery] = useState('');
 
   const [mode, setMode] = useState<TravelMode>('drive');
   const [originPlace, setOriginPlace] = useState<Place | null>(null);
@@ -52,7 +54,7 @@ export default function App() {
 
   const all = useMemo(() => {
     const seen = new Set(CURATED.map((p) => p.name.toLowerCase()));
-    return [...CURATED, ...extra.filter((e) => !seen.has(e.name.toLowerCase()))];
+    return [...CURATED, ...extra.filter((e) => e.id.startsWith('web-') || !seen.has(e.name.toLowerCase()))];
   }, [extra]);
 
   const withDistance = useCallback((list: Place[]): Place[] => {
@@ -64,18 +66,18 @@ export default function App() {
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    let list = all;
+    let list = all.filter((p) => !p.id.startsWith('web-') || (!!q && onlineQuery === q));
     if (category) list = list.filter((p) => p.category === category);
     if (price !== 'any') list = list.filter((p) => (price === 'free' ? p.price === 0 : p.price === Number(price)));
     if (q) {
-      list = list.filter((p) => `${p.name} ${p.locality} ${p.categoryLabel} ${p.blurb}`.toLowerCase().includes(q))
+      list = list.filter((p) => p.id.startsWith('web-') || `${p.name} ${p.locality} ${p.categoryLabel} ${p.blurb}`.toLowerCase().includes(q))
         .sort((a, b) => Number(b.name.toLowerCase().startsWith(q)) - Number(a.name.toLowerCase().startsWith(q)));
     } else if (!category && price === 'any') {
       list = FEATURED.map((id) => all.find((p) => p.id === id)).filter((p): p is Place => !!p);
     }
     const dist = withDistance(list);
     return live.position && (category || q) ? dist.sort((a, b) => (a.distanceM ?? 0) - (b.distanceM ?? 0)) : dist;
-  }, [all, query, category, price, withDistance, live.position]);
+  }, [all, query, category, price, onlineQuery, withDistance, live.position]);
 
   const heading = query.trim() ? 'Results' : category ? CATEGORIES.find((c) => c.id === category)!.label : price !== 'any' ? 'Matching places' : 'Popular in Siliguri';
   const selected = useMemo(() => withDistance(all.filter((p) => p.id === selectedId))[0] ?? null, [all, selectedId, withDistance]);
@@ -85,7 +87,7 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     fetchNearby({ lat: 26.7271, lon: 88.3953 }, 4500)
-      .then((r) => { if (!cancelled) setExtra(r.places.map(osmToPlace)); })
+      .then((r) => { if (!cancelled) setExtra((old) => [...old.filter((p) => p.id.startsWith('web-')), ...r.places.map(osmToPlace)]); })
       .catch(() => { /* API offline: keep curated places */ });
     return () => { cancelled = true; };
   }, []);
@@ -99,10 +101,11 @@ export default function App() {
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
-    if (!quiet) { setRouteLoading(true); setRouteError(''); }
+    if (!quiet) { setRoutes([]); setRouteLoading(true); setRouteError(''); }
     try {
       const res = await fetchRoutes(from, to, m, ac.signal);
       if (ac.signal.aborted) return;
+      if (!res.routes.length) throw new Error('No route was found for this mode.');
       setRoutes(res.routes); setRouteIndex(0); setRouteError('');
       setDurations((d) => ({ ...d, [m]: res.routes[0].durationSeconds }));
     } catch (e) {
@@ -113,10 +116,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (view !== 'directions' || !destination) return;
+    if (view !== 'directions' || !destination) return undefined;
     const from = originPlace ?? livePosRef.current;
-    if (!from) { setRoutes([]); return; }
+    if (!from) { setRoutes([]); setRouteLoading(false); setRouteError(''); return undefined; }
     void loadRoutes(from, destination, mode);
+    return () => { abortRef.current?.abort(); setRouteLoading(false); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, destination?.id, mode, originKey, loadRoutes]);
 
@@ -185,11 +189,9 @@ export default function App() {
     setOnlineBusy(true); setOnlineError('');
     try {
       const r = await searchOnline(q);
-      const mapped: Place[] = r.results.map((x, i) => ({
-        id: `web-${i}-${x.lat.toFixed(4)}`, name: x.label.split(',')[0], category: 'sight', categoryLabel: 'Place', locality: x.label.split(',').slice(1, 3).join(',').trim() || 'Siliguri',
-        lat: x.lat, lon: x.lon, price: 0, blurb: x.label, approximate: false, source: 'openstreetmap',
-      }));
+      const mapped = r.results.map(searchResultToPlace);
       if (!mapped.length) setOnlineError('Nothing found. Try another name.');
+      setOnlineQuery(q.toLowerCase()); setCategory(null); setPrice('any');
       setExtra((old) => [...mapped, ...old.filter((o) => !o.id.startsWith('web-'))]);
     } catch (e) { setOnlineError(e instanceof Error ? e.message : 'Search is unavailable right now.'); }
     finally { setOnlineBusy(false); }
@@ -229,7 +231,7 @@ export default function App() {
       <MapView
         places={mapPlaces} selectedId={selectedId} onSelect={selectPin}
         route={view === 'directions' || navigating ? route : null}
-        alternatives={view === 'directions' && !navigating ? routes : []}
+        alternatives={view === 'directions' && !navigating ? routes : NO_ROUTES}
         onPickAlternative={setRouteIndex}
         destination={view === 'directions' || navigating ? destination : null}
         user={live.position} trail={live.trail} following={following} heading={navigating}
@@ -264,7 +266,7 @@ export default function App() {
             {view === 'explore' && (
               <>
                 <header className="brand"><span className="logo" aria-hidden="true"><Icon name="pin" size={18} /></span><b>Siliguri Maps</b></header>
-                <ExplorePanel query={query} setQuery={setQuery} category={category} setCategory={setCategory} price={price} setPrice={setPrice}
+                <ExplorePanel query={query} setQuery={(q) => { setQuery(q); setOnlineError(''); }} category={category} setCategory={setCategory} price={price} setPrice={setPrice}
                   results={results} heading={heading} onOpen={openPlace} onDirections={startDirections} onSearchOnline={(q) => void searchWeb(q)}
                   onlineBusy={onlineBusy} onlineError={onlineError} onFocus={() => setSnap('full')} />
               </>
@@ -275,19 +277,22 @@ export default function App() {
                 fromLabel={originPlace ? originPlace.name : hasFix ? 'Your location' : 'Locating you…'} fromIsLive={!originPlace}
                 destination={destination} mode={mode} setMode={(m) => { setMode(m); }}
                 routes={routes} routeIndex={routeIndex} setRouteIndex={setRouteIndex} loading={routeLoading} error={routeError}
-                locating={!originPlace && !hasFix && live.status !== 'denied'} locationMessage={live.message}
+                locating={!originPlace && !hasFix && (live.status === 'locating' || live.status === 'idle')} locationMessage={live.message}
                 onBack={back} onSwap={originPlace ? swap : undefined} onPickFrom={() => setView('picker')} onStart={startNavigation} onPreview={previewTrip}
                 onRetry={() => { const f = originPlace ?? livePosRef.current; if (f) void loadRoutes(f, destination, mode); else live.start(); }}
                 durations={durations}
               />
             )}
-            {view === 'directions' && !originPlace && live.status === 'denied' && !hasFix && (
-              <p className="note"><Icon name="info" size={18} /> Location is blocked. Pick a starting point instead.</p>
+            {view === 'directions' && !originPlace && !hasFix && (live.status === 'denied' || live.status === 'unsupported' || live.status === 'error') && (
+              <p className="note"><Icon name="info" size={18} /> {live.message} Pick a starting point instead.</p>
             )}
             {view === 'picker' && (
               <StartPicker places={withDistance(CURATED)} liveAvailable={hasFix} onClose={() => setView('directions')}
                 onLive={() => { setOriginPlace(null); if (!live.isTracking) live.start(); setView('directions'); }}
-                onPick={(p) => { setOriginPlace(p); setView('directions'); }} />
+                onPick={(p) => {
+                  if (p.id.startsWith('web-')) setExtra((old) => [p, ...old.filter((x) => x.id !== p.id)]);
+                  setOriginPlace(p); setView('directions');
+                }} />
             )}
           </div>
         </aside>
@@ -296,7 +301,8 @@ export default function App() {
       {/* Turn-by-turn */}
       {navigating && destination && route && (
         <>
-          <NavBanner nav={nav} mode={mode} destination={destination} simulated={live.isSimulated} />
+          <NavBanner nav={nav} mode={mode} destination={destination} simulated={live.isSimulated}
+            locationMessage={live.status === 'denied' || live.status === 'unsupported' ? live.message : undefined} />
           <NavBar nav={nav} route={route} onEnd={endNavigation} onRecenter={() => { setFollowing(true); setRecenter((n) => n + 1); }} following={following} />
         </>
       )}

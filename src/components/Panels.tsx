@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { searchOnline, searchResultToPlace } from '../lib/api';
 import { CATEGORIES, CATEGORY_BY_ID, priceLabel } from '../lib/categories';
 import { formatClock, formatDistance, formatDuration } from '../lib/geo';
 import { instructionFor, maneuverIcon } from '../lib/maneuver';
@@ -37,7 +38,7 @@ export function ExplorePanel(p: ExploreProps) {
         <input
           type="search" inputMode="search" enterKeyHint="search" placeholder="Search Siliguri" aria-label="Search places in Siliguri"
           value={p.query} onChange={(e) => p.setQuery(e.target.value)} onFocus={p.onFocus}
-          onKeyDown={(e) => { if (e.key === 'Enter' && p.query.trim().length > 2 && !p.results.length) p.onSearchOnline(p.query.trim()); }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && p.query.trim().length > 2) p.onSearchOnline(p.query.trim()); }}
         />
         {p.query && <button className="icon-btn plain" onClick={() => p.setQuery('')} aria-label="Clear search"><Icon name="close" size={20} /></button>}
       </div>
@@ -55,6 +56,14 @@ export function ExplorePanel(p: ExploreProps) {
         ))}
       </div>
       <h2 className="section-title">{p.heading}<span>{p.results.length}</span></h2>
+      {p.query.trim().length > 2 && (
+        <div className="online-search">
+          <button className="btn tonal" onClick={() => p.onSearchOnline(p.query.trim())} disabled={p.onlineBusy}>
+            {p.onlineBusy ? 'Searching…' : 'Search OpenStreetMap'}
+          </button>
+          {p.onlineError && <p className="error" role="status">{p.onlineError}</p>}
+        </div>
+      )}
       <ul className="list">
         {p.results.map((place) => (
           <li key={place.id}>
@@ -72,8 +81,6 @@ export function ExplorePanel(p: ExploreProps) {
         {!p.results.length && (
           <li className="empty">
             <p>No saved places match “{p.query || CATEGORIES.find((c) => c.id === p.category)?.label}”.</p>
-            {p.query.trim().length > 2 && <button className="btn tonal" onClick={() => p.onSearchOnline(p.query.trim())} disabled={p.onlineBusy}>{p.onlineBusy ? 'Searching…' : `Search the map for “${p.query.trim()}”`}</button>}
-            {p.onlineError && <p className="error">{p.onlineError}</p>}
           </li>
         )}
       </ul>
@@ -204,13 +211,49 @@ export function DirectionsPanel(p: DirectionsProps) {
 
 /* ---------- Pickers ---------- */
 export function StartPicker({ places, onPick, onLive, onClose, liveAvailable }: { places: Place[]; onPick: (p: Place) => void; onLive: () => void; onClose: () => void; liveAvailable: boolean }) {
-  const list = useMemo(() => places.slice(0, 40), [places]);
+  const [query, setQuery] = useState('');
+  const [online, setOnline] = useState<Place[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  const list = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return places.filter((p) => !q || `${p.name} ${p.locality}`.toLowerCase().includes(q)).slice(0, 40);
+  }, [places, query]);
+  const search = async () => {
+    const q = query.trim();
+    if (q.length < 3) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(true); setError('');
+    try {
+      const result = await searchOnline(q, controller.signal);
+      if (controller.signal.aborted) return;
+      setOnline(result.results.map(searchResultToPlace));
+      if (!result.results.length) setError('Nothing found. Try a nearby landmark.');
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Search is unavailable.');
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  };
   return (
     <div className="picker">
       <div className="picker-head"><button className="icon-btn plain" onClick={onClose} aria-label="Cancel"><Icon name="back" /></button><h2>Choose starting point</h2></div>
+      <form className="searchbox" onSubmit={(e) => { e.preventDefault(); void search(); }}>
+        <Icon name="search" className="searchbox-icon" />
+        <input type="search" aria-label="Search starting point" placeholder="Search starting point" value={query} onChange={(e) => {
+          pending.current?.abort(); setQuery(e.target.value); setOnline([]); setBusy(false); setError('');
+        }} />
+        <button className="icon-btn plain" type="submit" disabled={query.trim().length < 3 || busy} aria-label="Search OpenStreetMap"><Icon name="search" size={20} /></button>
+      </form>
+      {query.trim().length >= 3 && <div className="online-search"><button className="btn tonal" onClick={() => void search()} disabled={busy}>{busy ? 'Searching…' : 'Search OpenStreetMap'}</button></div>}
+      {error && <p className="error" role="status">{error}</p>}
       <button className="row" onClick={onLive}><span className="badge live" aria-hidden="true"><Icon name="locate" size={20} /></span><div className="row-main"><b>Your location</b><small>{liveAvailable ? 'Using live location' : 'Turn on location'}</small></div></button>
       <ul className="list">
-        {list.map((pl) => (
+        {[...list, ...online.filter((p) => !list.some((local) => local.id === p.id))].map((pl) => (
           <li key={pl.id}><button className="row" onClick={() => onPick(pl)}><Badge place={pl} /><div className="row-main"><b>{pl.name}</b><small>{pl.locality}</small></div></button></li>
         ))}
       </ul>
@@ -219,7 +262,7 @@ export function StartPicker({ places, onPick, onLive, onClose, liveAvailable }: 
 }
 
 /* ---------- Turn-by-turn ---------- */
-export function NavBanner({ nav, mode, destination, simulated }: { nav: NavState | null; mode: TravelMode; destination: Place; simulated: boolean }) {
+export function NavBanner({ nav, mode, destination, simulated, locationMessage }: { nav: NavState | null; mode: TravelMode; destination: Place; simulated: boolean; locationMessage?: string }) {
   const step = nav?.next;
   return (
     <div className="nav-banner" role="status" aria-live="polite">
@@ -234,6 +277,8 @@ export function NavBanner({ nav, mode, destination, simulated }: { nav: NavState
             {nav?.after && nav.after.type !== 'arrive' && <span className="nav-sub">Then {lowerFirst(instructionFor(nav.after, mode, destination.name))}</span>}
           </div>
         </>
+      ) : locationMessage ? (
+        <><span className="nav-glyph"><ManeuverGlyph kind="depart" size={40} /></span><div><b className="nav-title">Location unavailable</b><span className="nav-sub">{locationMessage} Exit to choose a starting point.</span></div></>
       ) : (
         <><span className="nav-glyph"><span className="spinner light" /></span><div><b className="nav-title">Getting your position…</b><span className="nav-sub">{simulated ? 'Preview' : 'Waiting for GPS'}</span></div></>
       )}
