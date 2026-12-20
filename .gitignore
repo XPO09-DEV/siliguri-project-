@@ -1,6 +1,3 @@
-node_modules/
-dist/
+﻿node_modules/
 .env
-.env.*
-!.env.example
-.DS_Store
+dist/

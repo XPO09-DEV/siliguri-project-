@@ -1,13 +1,13 @@
 {
-  "name": "siliguri-pocket-plans",
+  "name": "siliguri-maps",
   "private": true,
-  "version": "0.6.2",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs concurrently -k -n web,api \"vite --host 0.0.0.0\" \"node server/index.js\"",
     "dev:frontend": "cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs vite --host 0.0.0.0",
     "dev:api": "node server/index.js",
-    "build": "cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs vite build",
+    "build": "tsc --noEmit && cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs vite build",
     "preview": "cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs vite preview --host 0.0.0.0"
   },
   "dependencies": {
@@ -18,9 +18,15 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/leaflet": "^1.9.23",
+    "@types/node": "^26.6.12",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.3.4",
-    "vite": "^5.4.11",
-    "cross-env": "^7.0.3"
+    "cross-env": "^7.0.3",
+    "typescript": "^7.1.2",
+    "vite": "^5.4.11"
   },
   "overrides": {
     "rollup": "npm:@rollup/wasm-node@^4.24.0",
