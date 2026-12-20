@@ -151,7 +151,7 @@ export default function MapView(props: Props) {
       m.fitBounds(pts, { paddingTopLeft: [i.left + 32, i.top + 40], paddingBottomRight: [i.right + 32, i.bottom + 32], maxZoom: 17, animate: !reduceMotion() });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [route, alternatives, destination]);
+  }, [route, alternatives, destination?.lat, destination?.lon]);
 
   // The live blue dot
   useEffect(() => {

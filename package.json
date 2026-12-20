@@ -4,11 +4,12 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs concurrently -k -n web,api \"vite --host 0.0.0.0\" \"node server/index.js\"",
-    "dev:frontend": "cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs vite --host 0.0.0.0",
+    "dev": "concurrently -k -n web,api \"vite --host 0.0.0.0\" \"node server/index.js\"",
+    "dev:frontend": "vite --host 0.0.0.0",
     "dev:api": "node server/index.js",
-    "build": "tsc --noEmit && cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs vite build",
-    "preview": "cross-env NODE_OPTIONS=--require=./scripts/entropy-fix.cjs vite preview --host 0.0.0.0"
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test",
+    "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
     "concurrently": "^9.1.2",
@@ -24,12 +25,7 @@
     "@types/react": "^18.3.33",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.3.4",
-    "cross-env": "^7.0.3",
     "typescript": "^7.1.2",
     "vite": "^5.4.11"
-  },
-  "overrides": {
-    "rollup": "npm:@rollup/wasm-node@^4.24.0",
-    "esbuild": "npm:esbuild-wasm@0.21.5"
   }
 }
